@@ -8,6 +8,42 @@
 
 ---
 
+## 2026-11-05 手写编号识别补前导词：`Step 1` / `Chapter 2` / `§1` / `第1步` / `第一部分`（未发版，交接：claude/foreign-lead-words）
+
+### 做了什么
+
+- 修漏判：`Step 1 安装` 这类标题此前对不上手写编号正则，守卫不拦，写入模式会叠成 `1 Step 1 安装`。`strip.ts` 的
+  `matchForeignPrefix` 加前导词封闭短表（Step / Chapter / Part / Section / Lesson / Lecture / Unit / Module / Phase / Stage /
+  Appendix / Week / Day，首字母大小写与全大写，及 `§`），结果多交出 `lead`；量词加 `步`、`部分`，只认 `第` 起头的
+  （`3步`、`两部分` 是数量）。`isNumberOnlyHeading` 认 `# Chapter 2`、`## Day 1`、`Part II` 这类只有前导词 + 序号的标题。
+- `foreignassess.ts`：带前导词的形状封顶为「中」（`Part 2 of the series` 这类正文常见），成串、上下级、值 = 序位照常升档；
+  前导词计入读法签名，不同前导词、有无前导词不互相成串；前导词后的字母不按拉丁词、冒号不按标签处理（`Appendix A: 术语`）。
+- testplan J35 新增并 ✅；spec 3.10「按置信度分级」、Roadmap（并记下 `number headings` 属性的评估结论）、用户指南中英同步。
+- 评审定：剥时连前导词一起去掉；单独一个、恰是同级第 1 个的 `Step 1` 算确定；带标点的前导词也封顶存疑；Week / Day 留在表里
+  （去掉会在写入模式叠成 `1 Week 1 计划`，删字只在用户主动跑命令时发生）。
+- 评审中抓出上一块的漏洞并修：「值 = 同级序位」绕过了成串的重名否决，`Week 1 计划` / `Week 2 计划`（纯数字的 `1 计划` / `2 计划`
+  同理）被各自升回确定，清除命令会剥成两个 `计划`。现在剥后与同级标题（含本就没编号的）重名的不走这条，只算存疑（J30 补行）。
+  强形状（`1. 计划` / `2. 计划`）不受影响——明确写法照旧确定。
+- 同场评估了 Roadmap 第 3 步（守卫提示只弹一次 + 状态栏）：建议等 1.3.2 上线、用一阵再定。
+
+### 没做什么
+
+- 真机未测；主力库 Oblivion 没有这类标题（只有 10 个 UVM 的 `phase …`，正确地未被认），语料统计前后完全一致，漏判一侧
+  只有单测覆盖。
+- 守卫提示只弹一次、`number headings` 属性证据未做（见上）；1.3.2 未发、PR #11 未回复。
+
+### 下一步
+
+- 与用户评审本块后决定是否并入 1.3.2 发版，发版后回复 PR #11。
+
+### 验证方式
+
+- `npm run check` 的测试全过（唯一红为已知 ICU 排序假红 whitelist.test.ts），eslint、tsc 通过；改动文件
+  `prettier --end-of-line auto --check` 通过（本机 CRLF 误报）；`npm run test:fuzz` 全绿；`node scripts/foreign-corpus.mjs`
+  主力库改动前后统计一致（确定 74 / 存疑 34，守卫拦 17 篇）。
+
+---
+
 ## 2026-11-04 手写编号按置信度分级：整篇判定确定 / 存疑（未发版，交接：claude/foreign-confidence-tiers）
 
 ### 做了什么

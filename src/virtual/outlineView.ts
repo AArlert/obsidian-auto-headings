@@ -449,7 +449,14 @@ export class VirtualOutlineDecorator {
 		});
 	}
 
-	private labelsFor(path: string, content: string): VirtualHeadingLabel[] | null {
+	/** 元数据里的单篇模板也参与编号，可能在编辑器内容已更新后才可用。 */
+	invalidate(path: string): void {
+		this.cache.delete(path);
+	}
+
+	/** 内置适配器和公共 API 共用的按路径、内容和设置版本缓存的编号。 */
+	labelsFor(path: string, content: string): VirtualHeadingLabel[] | null {
+		if (this.disposed) return null;
 		const hit = this.cache.get(path);
 		if (hit && hit.generation === this.generation && hit.content === content) {
 			return hit.labels;
