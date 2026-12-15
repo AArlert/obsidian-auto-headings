@@ -117,6 +117,7 @@ No. Two numbering plugins will fight over the same headings, so enable only one.
 ## Learn more
 
 -   [User guide](https://github.com/AArlert/obsidian-auto-headings/blob/master/doc/user-guide.md): every setting and edge case, export and Pandoc tips, and a clean-uninstall walkthrough.
+-   [Public API for plugin developers](https://github.com/AArlert/obsidian-auto-headings/blob/master/doc/public-api.md) shows how to display heading numbers in your own outline.
 -   [Issues](https://github.com/AArlert/obsidian-auto-headings/issues): bug reports and feature requests are welcome.
 
 ## License

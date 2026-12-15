@@ -69,6 +69,8 @@ import {
 	type VirtualHeadingLabel,
 } from "./virtual/compute";
 import { virtualNumberingExtension, virtualRefreshEffect } from "./virtual/editorExtension";
+import type { AutoHeadingsApi } from "./api";
+import { PublicHeadingNumbers } from "./virtual/publicApi";
 import { VirtualOutlineDecorator } from "./virtual/outlineView";
 import { VirtualReadingRenderer } from "./virtual/readingView";
 import { TOC_FENCE, TocBlockRenderer, tocInsertText } from "./virtual/tocBlock";
@@ -233,6 +235,12 @@ export default class AutoHeadingsPlugin extends Plugin {
 	private readingRenderer?: VirtualReadingRenderer;
 	private tocRenderer?: TocBlockRenderer;
 	private outlineDecorator?: VirtualOutlineDecorator;
+	private publicNumbers?: PublicHeadingNumbers;
+
+	/** 供第三方插件查询大纲编号（testplan V82）。加载完成前和卸载后不可用。 */
+	get api(): AutoHeadingsApi | undefined {
+		return this.publicNumbers?.api;
+	}
 
 	/**
 	 * 当前界面语言的文案表（按 `settings.language` 解析，见 {@link resolveLang} / {@link getMessages}）。
@@ -351,6 +359,8 @@ export default class AutoHeadingsPlugin extends Plugin {
 			this.app.metadataCache.on("changed", (file) => {
 				this.readingRenderer?.scheduleSweep(file.path);
 				this.tocRenderer?.refreshPath(file.path);
+				this.outlineDecorator?.invalidate(file.path);
+				this.publicNumbers?.notify(file);
 			}),
 		);
 		// 只读目录块 `ah-toc`（M17-B，spec §3.25）：渲染成带虚拟编号的目录，不写文件。
@@ -434,6 +444,9 @@ export default class AutoHeadingsPlugin extends Plugin {
 		// 文件改名 / 删除时同步快照键，避免基线错挂到旧路径。
 		this.registerEvent(
 			this.app.vault.on("rename", (file, oldPath) => {
+				this.outlineDecorator?.invalidate(oldPath);
+				this.outlineDecorator?.invalidate(file.path);
+				if (file instanceof TFile) this.publicNumbers?.notify(file);
 				const snap = this.headingSnapshots.get(oldPath);
 				if (snap) {
 					this.headingSnapshots.delete(oldPath);
@@ -446,6 +459,8 @@ export default class AutoHeadingsPlugin extends Plugin {
 		);
 		this.registerEvent(
 			this.app.vault.on("delete", (file) => {
+				this.outlineDecorator?.invalidate(file.path);
+				if (file instanceof TFile) this.publicNumbers?.notify(file);
 				this.headingSnapshots.delete(file.path);
 				this.dismissGuardNotice(file.path);
 			}),
@@ -505,9 +520,42 @@ export default class AutoHeadingsPlugin extends Plugin {
 				void indexReady.then(() => this.syncVcDictionaryAfterStartup());
 			}
 		});
+		this.publicNumbers = new PublicHeadingNumbers((file) => this.readOutlineLabels(file));
+	}
+
+	/** 优先读取正在编辑的内容，阅读视图或未打开的笔记走缓存读。只接受当前库里的原文件。 */
+	private async readOutlineLabels(file: TFile): Promise<VirtualHeadingLabel[] | null> {
+		const { workspace, vault } = this.app;
+		const path = file.path;
+		if (!this.isVirtualFile(path) || vault.getAbstractFileByPath(path) !== file) return null;
+		const active = workspace.getActiveViewOfType(MarkdownView);
+		const view =
+			active?.file === file && active.getMode() === "source"
+				? active
+				: workspace
+						.getLeavesOfType("markdown")
+						.map((leaf) => leaf.view)
+						.find(
+							(v): v is MarkdownView =>
+								v instanceof MarkdownView &&
+								v.file === file &&
+								v.getMode() === "source",
+						);
+		const content = view ? view.editor.getValue() : await this.readFileContent(path);
+		if (
+			content === null ||
+			this.vaultClearInProgress ||
+			file.path !== path ||
+			vault.getAbstractFileByPath(path) !== file
+		)
+			return null;
+		return this.outlineDecorator?.labelsFor(path, content.replace(/\r\n/g, "\n")) ?? null;
 	}
 
 	onunload(): void {
+		const numbers = this.publicNumbers;
+		this.publicNumbers = undefined;
+		numbers?.dispose();
 		// 清理所有待处理的防抖计时器，避免向已卸载插件的回调写入。
 		for (const timer of this.debounceTimers.values()) {
 			window.clearTimeout(timer);
@@ -2460,6 +2508,7 @@ export default class AutoHeadingsPlugin extends Plugin {
 		this.readingRenderer?.refreshAll();
 		this.tocRenderer?.refreshAll();
 		this.outlineDecorator?.refreshAll();
+		this.publicNumbers?.notify(null);
 	}
 
 	/**
@@ -2584,15 +2633,15 @@ export default class AutoHeadingsPlugin extends Plugin {
 
 		const timer = window.setTimeout(() => {
 			this.debounceTimers.delete(path);
-			// IME 组合中（拼音尚未上屏，J8）：不写回，顺延一个防抖周期再试。
-			if (this.imeComposing) {
-				this.scheduleRenumber(editor, info);
-				return;
-			}
 			// 该叶子在这 300ms 内已切到别的文件（同一个 MarkdownView / Editor 实例会被复用来
 			// 显示新文件）：本轮整个作废（1.0.20，testplan J15）。否则会拿新文件的内容去跑
 			// 「安排这轮时那个文件」的逻辑——轻则为看不见的文件弹提示，重则把编号写错文件。
 			if (info.file?.path !== path) {
+				return;
+			}
+			// IME 组合中（拼音尚未上屏，J8）：不写回，顺延一个防抖周期再试。
+			if (this.imeComposing) {
+				this.scheduleRenumber(editor, info);
 				return;
 			}
 			// 计时器到期时再次校验（其间用户可能改了开关或 frontmatter）。
@@ -2602,10 +2651,21 @@ export default class AutoHeadingsPlugin extends Plugin {
 				const template = this.getTemplateForFile(path);
 				if (template) {
 					if (!this.guardForeignNumbering(path, value)) {
+						// 同文件分屏共用防抖，最后的 editor-change 可能来自后台同步（#12）。
+						// 到期时优先用活动编辑器提交事务并保护它的光标；只在同文件、同内容的
+						// 编辑视图间切换，避免误写正在切换文件的缓冲区（J15）。
+						const active = this.app.workspace.getActiveViewOfType(MarkdownView);
+						const target =
+							active?.file?.path === path &&
+							active.editor !== editor &&
+							active.getMode?.() !== "preview" &&
+							active.editor?.getValue() === value
+								? active.editor
+								: editor;
 						// 自动路径**才**保护光标所在行（J11）：手动命令与打开/改模板即时重排都要整文
 						// 重排，否则「立即重新编号」会漏掉光标那一行、打开文件时首行标题永远编不上。
-						this.applyRenumber(editor, template, file, {
-							protectLine: editor.getCursor?.()?.line,
+						this.applyRenumber(target, template, file, {
+							protectLine: target.getCursor?.()?.line,
 						});
 					}
 					return; // 常规路径本轮已处理（或命中外来编号守卫暂缓）：不再尝试独立触发。

@@ -2397,6 +2397,80 @@ describe("新敲出的标题当轮即编号（1.0.23 真机反馈，testplan J19
 	});
 });
 
+describe("J36：同一笔记分屏自动编号（#12）", () => {
+	it.each(["前台先触发", "后台先触发"])("%s：只在活动编辑器写回，光标跟到编号后", (order) => {
+		const { p, setActiveView } = makePlugin();
+		const content = "## 章\n### 节\n#### ";
+		const editing = new FakeEditor(content);
+		editing.setCursor(2, 5);
+		const mirror = new FakeEditor(content);
+		mirror.setCursor(0, 0);
+		setActiveView({ editor: editing, file: { path: "a.md" } });
+		const events = order === "前台先触发" ? [editing, mirror] : [mirror, editing];
+		for (const ed of events) p.scheduleRenumber(ed, fileInfo("a.md"));
+		vi.advanceTimersByTime(300);
+
+		expect(mirror.txnCount).toBe(0);
+		expect(editing.txnCount).toBe(1);
+		expect(editing.getLine(2)).toBe(`#### ${WORD_JOINER}1.1.1 ${WORD_JOINER}`);
+		expect(editing.getCursor()).toEqual({ line: 2, ch: editing.getLine(2).length });
+	});
+
+	it("防抖期间切换同一笔记的分屏：在到期时的活动编辑器保护光标", () => {
+		const { p, setActiveView } = makePlugin();
+		const a = new FakeEditor("## ");
+		const b = new FakeEditor("## ");
+		b.setCursor(0, 3);
+		setActiveView({ editor: a, file: { path: "a.md" } });
+		p.scheduleRenumber(a, fileInfo("a.md"));
+		setActiveView({ editor: b, file: { path: "a.md" } });
+		vi.advanceTimersByTime(300);
+		expect(a.txnCount).toBe(0);
+		expect(b.txnCount).toBe(1);
+		expect(b.getCursor().ch).toBe(b.getLine(0).length);
+	});
+
+	it.each([
+		["b.md", "## 章"],
+		["a.md", "## 不同的缓冲区"],
+	])("不向另一文件或尚未同步的活动编辑器写回（%s，%s）", (path, content) => {
+		const { p, setActiveView } = makePlugin();
+		const original = new FakeEditor("## 章");
+		const active = new FakeEditor(content);
+		setActiveView({ editor: active, file: { path } });
+		p.scheduleRenumber(original, fileInfo("a.md"));
+		vi.advanceTimersByTime(300);
+		expect(original.txnCount).toBe(1);
+		expect(active.txnCount).toBe(0);
+	});
+
+	it("活动分屏为阅读模式：不把写回转移到隐藏的编辑器", () => {
+		const { p, setActiveView } = makePlugin();
+		const original = new FakeEditor("## 章");
+		const reading = new FakeEditor("## 章");
+		const preview = { editor: reading, file: { path: "a.md" }, getMode: () => "preview" };
+		setActiveView(preview);
+		p.scheduleRenumber(original, fileInfo("a.md"));
+		vi.advanceTimersByTime(300);
+		expect(original.txnCount).toBe(1);
+		expect(reading.txnCount).toBe(0);
+	});
+
+	it("输入法组合中触发事件的分屏切换了文件：不顺延到新文件", () => {
+		const { p } = makePlugin();
+		const ed = new FakeEditor("## 章");
+		const info = fileInfo("a.md");
+		p.scheduleRenumber(ed, info);
+		p.imeComposing = true;
+		info.file = { path: "b.md" };
+		ed.setValue("## 乙");
+		vi.advanceTimersByTime(300);
+		p.imeComposing = false;
+		vi.advanceTimersByTime(300);
+		expect(ed.txnCount).toBe(0);
+	});
+});
+
 describe("空标题行编号写入的光标与行尾空白（2026-08-10 用户实机反馈，testplan J21）", () => {
 	it("J21：快捷键把空行转成标题（`## `，光标停在行尾）→ 编号后行尾不再多出一个空格", () => {
 		const { p } = makePlugin({ autoNumber: true });

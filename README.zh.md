@@ -117,6 +117,7 @@
 ## 了解更多
 
 -   [使用指南](https://github.com/AArlert/obsidian-auto-headings/blob/master/doc/user-guide.zh.md)：每一项设置与边界情况、导出与 Pandoc 技巧、干净卸载的完整步骤。
+-   [插件开发者公共 API（英文）](https://github.com/AArlert/obsidian-auto-headings/blob/master/doc/public-api.md) 介绍如何在自己的大纲插件中显示「仅显示」模式的标题编号。
 -   [Issues](https://github.com/AArlert/obsidian-auto-headings/issues)：欢迎反馈 bug、提功能建议。
 
 ## 许可
